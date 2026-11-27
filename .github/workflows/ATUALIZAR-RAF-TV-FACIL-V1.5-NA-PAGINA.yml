@@ -1,0 +1,119 @@
+name: Atualizar RAF TV FACIL V1.5 na pagina
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Obter APK original assinado
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=RAF-TV-FACIL-V1.5-Android-TV.apk
+          mkdir -p /tmp/raf-tv-facil
+          if test -f "$APK"; then
+            cp "$APK" /tmp/raf-tv-facil/
+          else
+            gh run download 46018764404 --repo rofranco1979-IA/RAF-TV-FACIL --name RAF-TV-FACIL-V1.5-Android-TV --dir /tmp/raf-tv-facil || {
+              echo '::error::Envie RAF-TV-FACIL-V1.5-Android-TV.apk (extraído do ZIP original) à raiz deste repositório e execute novamente.'
+              exit 1
+            }
+          fi
+          test -s "/tmp/raf-tv-facil/$APK"
+          echo "3fa34552711149b97affbb14e22bfb711eeede58b149fd7b137c1d3afa39cbbc  /tmp/raf-tv-facil/$APK" | sha256sum -c -
+          unzip -tq "/tmp/raf-tv-facil/$APK"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$SDK_ROOT"
+          SIGNER=$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -1)
+          test -n "$SIGNER"
+          "$SIGNER" verify --verbose "/tmp/raf-tv-facil/$APK"
+      - name: Recriar a pagina anterior sem alterar os dois downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, textwrap
+          p = Path('.github/workflows/ATUALIZAR-PAGINA-RAF-STREAMING-TV-V1.0.4.yml')
+          s = p.read_text(encoding='utf-8')
+          m = re.search(r'^      - name: Criar site\s*\n        shell: bash\s*\n        run: \|\s*\n(.*?)(?=^      - name: Configurar Pages)', s, re.M|re.S)
+          if not m:
+              raise SystemExit('Etapa original de criação do site não encontrada; publicação cancelada.')
+          Path('/tmp/raf-site-original.sh').write_text(textwrap.dedent(m.group(1)), encoding='utf-8')
+          PY
+          bash -e /tmp/raf-site-original.sh
+      - name: Acrescentar terceiro aplicativo e QR Code
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp /tmp/raf-tv-facil/RAF-TV-FACIL-V1.5-Android-TV.apk site/
+          cp /tmp/raf-tv-facil/RAF-TV-FACIL-V1.5-Android-TV.apk site/RAF-TV-FACIL.apk
+          if test -s RAF-TV-FACIL-V1.3-Android-TV.apk; then cp RAF-TV-FACIL-V1.3-Android-TV.apk site/; fi
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.parse import quote
+          p=Path('site/index.html')
+          s=p.read_text(encoding='utf-8')
+          url='https://rofranco1979-ia.github.io/RAF-EXTREAM-DOWNLOAD/RAF-TV-FACIL.apk'
+          qr='https://api.qrserver.com/v1/create-qr-code/?size=220x220&data='+quote(url,safe='')
+          card=f'''
+                <article class="card facil">
+                  <div class="top"><span class="tag">TV FÁCIL · ANDROID TV / BOX</span><span class="ver">V1.5</span></div>
+                  <h2>RAF TV FÁCIL</h2>
+                  <p class="desc">TV, rádios e shows em um aplicativo independente. Lista atual com 72 canais e menu com barra de rolagem.</p>
+                  <div class="features"><div class="f">Troca pelas setas</div><div class="f">Categorias com OK</div><div class="f">Rádios e shows</div><div class="f">Barra de rolagem</div><div class="f">72 canais · lista atualizável</div><div class="f">Android TV / TV Box</div></div>
+                  <a class="download" href="RAF-TV-FACIL.apk" download>BAIXAR TV FÁCIL</a>
+                  <div class="qrrow"><img class="qr" src="{qr}" alt="QR Code RAF TV Fácil"><div class="qrtxt"><b>Baixar pelo QR Code</b><span>Download direto do APK V1.5.</span></div></div>
+                </article>
+          '''
+          marker='</article>\n    </section>'
+          if s.count(marker)!=1:
+              raise SystemExit('Estrutura original inesperada; publicação cancelada.')
+          s=s.replace(marker,'</article>\n'+card+'    </section>',1)
+          s=s.replace('Duas versões. Uma escolha simples.','Três aplicativos. Uma escolha simples.')
+          s=s.replace('Celular ou TV</div>','Celular, TV ou TV Fácil</div>')
+          s=s.replace('Os dois aplicativos são separados.','Os três aplicativos são separados.')
+          s=s.replace('RAF STREAMING • Celular e TV','RAF STREAMING • Celular e TV • RAF TV FÁCIL')
+          s=s.replace('<title>RAF STREAMING — Celular e TV</title>','<title>RAF STREAMING e RAF TV FÁCIL</title>')
+          s=s.replace('Escolha a versão do RAF STREAMING para Celular ou TV.','Escolha RAF STREAMING Celular, TV ou RAF TV FÁCIL.')
+          s=s.replace('grid-template-columns:1fr 1fr;gap:14px;margin-top:14px','grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:14px')
+          s=s.replace('</style>','.facil .tag{background:#143c2f;color:#8bf0b7}.facil .download{background:linear-gradient(180deg,#16834f,#10613d)}.download:focus-visible{outline:4px solid #fff;outline-offset:4px}@media(min-width:721px) and (max-width:1000px){.cards{grid-template-columns:1fr 1fr}}\n  </style>',1)
+          assert s.count('class="download"')==3
+          assert 'releases/download/v7.7/RAF-STREAMING-V7.7.apk' in s
+          assert 'releases/download/tv-v1.0.4/RAF-STREAMING-TV-V1.0.4.apk' in s
+          p.write_text(s,encoding='utf-8')
+          PY
+          test -s site/assets/raf-streaming-banner.jpg
+          test -s site/RAF-TV-FACIL-V1.5-Android-TV.apk
+          test -s site/RAF-TV-FACIL.apk
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          name: github-pages
+          path: site
+          retention-days: 1
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publicar
+        id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages
